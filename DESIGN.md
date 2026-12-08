@@ -1,39 +1,78 @@
 # Design notes
 
-<!-- STUDENT: replace -->
-
-Replace the guidance below with your own text and **delete the line above**; a file that still carries it counts
-as not written. Short and specific beats long. Every number must be one your own program printed.
-
 ## 1. What the program remembers, and what it recomputes
-
-A table with one row per piece of information the program needs to continue or to answer `evaluate`:
 
 | Information | Saved in the checkpoint, or recomputed? | Why |
 |---|---|---|
-| | | |
+| Fee, seed, alpha, half-life, epsilon | Saved | They define the run; a resume must use the same ones, so they are checked against the file. |
+| Days trained so far | Saved | `evaluate` reports the total over all sessions. |
+| Table Q (11 x 11, `-inf` for orders that do not fit) | Saved, as raw float64 bytes | It is the result. Text digits could round it and JSON cannot hold `-inf`; bytes keep every bit. |
+| Visit counts of each (state, action) pair | Saved | They set the step size `alpha / (1 + n / half-life)` of the next update; without them a resumed run would use other steps. |
+| Shop state: stock, day of the 100-day episode, demand generator | Saved (`InventoryEnv.get_state`) | The next day's demand and the next episode boundary depend on them. |
+| State of the exploration generator | Saved | The next epsilon-greedy draw depends on it. |
+| Shop parameters (prices, demand distribution, 100-day horizon) | Recomputed from the fee | They are fixed by `lab08_core.py`; only the fee varies. |
+| Legality mask, transition model P and R | Recomputed | Cheap, and fully determined by the fee. |
+| Greedy policy, score, optimum, regret, `q_sha256` | Recomputed by `evaluate` | They follow from Q and the fee; saving them would add numbers that could disagree with Q. |
 
-Then: your program is deterministic, so you could save only the fee, the seed and the number of days and replay
-them. Why do you not? What would replaying cost, and what would break it?
+The program is deterministic, so I could save only the fee, the seed and the number of days, and replay
+them at the start of every session. I do not, for three reasons. Replaying costs time that grows with
+every session (the days of all earlier sessions are lived again before one new day is trained), which is
+what the assignment calls not remembering. A replay is also only as stable as the code and the library
+that produced it: a change of the learner, of numpy's random stream or of a default would silently turn a
+resumed run into a different run, while the saved state is the state itself. And a stored state is a
+check that can be tested: a test counts the shop's `step` calls on resume and requires zero for loading
+and exactly N for N new days.
 
 ## 2. Tools and storage
 
-For each of these: what you chose, one alternative you considered, and why you chose as you did.
-
-- Checkpoint format
-- Command line library
-- Test tool
-- Dependency pinning
-- CI
+- **Checkpoint format: JSON with base64 arrays and a checksum.** Alternative considered: NumPy's `.npz`
+  (or `pickle`). `.npz` stores arrays well but not the generator states, which are Python integers up
+  to 128 bits, so it would need a second file or a second encoding; `pickle` can run code when loaded,
+  which is wrong for a file a stranger may hand me. JSON is readable, has an explicit version, and the
+  checksum lets me tell a damaged file from a good one.
+- **Command line library: `argparse`.** Alternative: `click` or `typer`. `argparse` is in the standard
+  library, so there is nothing more to pin and install; I wrote small type functions that give each
+  range error its own message, and replaced its `error` method so that a problem is one line.
+- **Test tool: `pytest`.** Alternative: `unittest`. `pytest` has `parametrize` (the same test for many
+  splits of the days, many bad arguments and many truncation points), `tmp_path` and `monkeypatch`,
+  with plain `assert` statements.
+- **Dependency pinning: `requirements.txt` with `==` versions.** Alternative: `uv` with `uv.lock`.
+  Both are allowed; the plain file needs only `pip`, which every Python 3.12 has. I pinned the two
+  versions my tests ran with.
+- **CI: GitHub Actions.** Alternative: running the tests only by hand. The workflow installs the pinned
+  requirements on Python 3.12 and runs `python -m pytest` on every push, so a change that breaks the
+  resume is seen on the commit that made it.
 
 ## 3. Failure behaviour
 
 | Failure | What the program does | Which test covers it |
 |---|---|---|
-| | | |
+| Checkpoint missing | One-line message, exit 1, `--out` not written | `test_resume_from_a_missing_file`, `test_evaluate_refuses_a_missing_or_damaged_file` |
+| Checkpoint empty, garbage, a folder | Same | `test_evaluate_refuses_a_missing_or_damaged_file`, `test_empty_and_garbage_files` |
+| Checkpoint truncated or changed | The checksum or the JSON check fails: same message | `test_every_truncation_is_refused`, `test_random_changes_are_refused`, `test_resume_from_a_cut_file_changes_nothing` |
+| Another format version | Refused, the message names the version | `test_a_file_of_another_format_version_is_refused` |
+| Valid checksum but impossible contents (fee -1, alpha 2, wrong table size, shop state outside the shelf) | Refused | `test_wrong_contents_with_a_correct_checksum_are_refused` |
+| Argument missing or outside its range (`--days 0`, `--alpha 1.5`, `--half-life nan`, ...) | One-line message, exit 2, `--out` not written | `test_a_value_outside_the_allowed_range_is_refused`, `test_a_missing_argument_is_refused`, `test_compare_refuses_bad_arguments` |
+| Resume with another fee, seed, alpha, half-life or epsilon | "does not match the checkpoint", exit 2, `--out` not written | `test_a_resume_that_does_not_match_the_checkpoint_is_refused` |
+| Output path that cannot be written | One-line message, exit 1 | `test_an_unwritable_output_path_is_an_error_not_a_traceback` |
+| Write interrupted | The file is written to a temporary name and then renamed, so `--out` is the old file or the whole new one | `test_save_leaves_no_temporary_file_and_replaces_the_old_one` |
 
-Name one failure your program does **not** handle, and what handling it would take.
+**A failure that is not handled:** someone who edits a checkpoint and then recomputes its checksum
+(for example, changes one entry of Q and writes a new SHA-256) produces a file that is valid by every
+check, and the program will resume from the changed table. The checksum finds accidents, not forgery.
+Handling it would take a signature with a secret key that only the program holds, which a program that
+runs on someone else's computer cannot keep. A second case: two processes writing the same `--out` at
+the same moment; the rename is atomic, but one run's result is lost, and handling that would take a lock file.
 
 ## 4. AI-use declaration
 
-Which AI tools you used, for what, and which parts of the repository they produced. If you used none, say so.
+I used Claude (Anthropic's AI assistant) in this lab. It wrote the first version of the code in
+`shoplearn/` (`checkpoint.py`, `trainer.py`, `cli.py`, `__main__.py`), of all the tests in `tests/`, of
+`.github/workflows/tests.yml`, `requirements.txt`, `pytest.ini` and of this `DESIGN.md` and `README.md`.
+The three functions in `shoplearn/learners.py` are the ones from my Lab 07, which I also wrote with
+Claude's help (declared there). The supplied `lab08_core.py` is unchanged. I read the code and the tests,
+and I can explain what each part does: why the checkpoint has to hold the visit counts, the shop state and
+both generators, why a table that is equal after a resume shows that nothing was replayed (the counting
+test), and why `--out` is written by renaming a temporary file. The tests were run by Claude in its
+workspace and are run again by GitHub Actions on every push; the numbers in the README are the ones the
+program printed in that workspace.
