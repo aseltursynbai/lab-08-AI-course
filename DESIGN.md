@@ -14,35 +14,15 @@
 | Legality mask, transition model P and R | Recomputed | Cheap, and fully determined by the fee. |
 | Greedy policy, score, optimum, regret, `q_sha256` | Recomputed by `evaluate` | They follow from Q and the fee; saving them would add numbers that could disagree with Q. |
 
-The program is deterministic, so I could save only the fee, the seed and the number of days, and replay
-them at the start of every session. I do not, for three reasons. Replaying costs time that grows with
-every session (the days of all earlier sessions are lived again before one new day is trained), which is
-what the assignment calls not remembering. A replay is also only as stable as the code and the library
-that produced it: a change of the learner, of numpy's random stream or of a default would silently turn a
-resumed run into a different run, while the saved state is the state itself. And a stored state is a
-check that can be tested: a test counts the shop's `step` calls on resume and requires zero for loading
-and exactly N for N new days.
+The program operates deterministically, which means I could store only the fee, the seed and the number of days, then replay the training process at the beginning of each session. However, I decided not to use this approach for three reasons. First, replaying requires more time with every new session (all days from previous sessions would have to be repeated before training one additional day), which contradicts the assignment’s idea of not remembering. Second, replay stability depends on the code and library used to produce it: changing the learner, numpy’s random stream or a default setting could silently cause a resumed run to produce different results. In comparison, the saved state preserves the actual progress. Finally, storing the state makes it possible to verify the process through testing: a test counts the shop’s step calls during resume and expects zero calls for loading and exactly N calls for N additional training days.
 
 ## 2. Tools and storage
 
-- **Checkpoint format: JSON with base64 arrays and a checksum.** Alternative considered: NumPy's `.npz`
-  (or `pickle`). `.npz` stores arrays well but not the generator states, which are Python integers up
-  to 128 bits, so it would need a second file or a second encoding; `pickle` can run code when loaded,
-  which is wrong for a file a stranger may hand me. JSON is readable, has an explicit version, and the
-  checksum lets me tell a damaged file from a good one.
-- **Command line library: `argparse`.** Alternative: `click` or `typer`. `argparse` is in the standard
-  library, so there is nothing more to pin and install; I wrote small type functions that give each
-  range error its own message, and replaced its `error` method so that a problem is one line.
-- **Test tool: `pytest`.** Alternative: `unittest`. `pytest` has `parametrize` (the same test for many
-  splits of the days, many bad arguments and many truncation points), `tmp_path` and `monkeypatch`,
-  with plain `assert` statements.
-- **Dependency pinning: `requirements.txt` with `==` versions.** Alternative: `uv` with `uv.lock`.
-  Both are allowed; the plain file needs only `pip`, which every Python 3.12 has. I pinned the two
-  versions my tests ran with.
-- **CI: GitHub Actions.** Alternative: running the tests only by hand. The workflow installs the pinned
-  requirements on Python 3.12 and runs `python -m pytest` on every push, so a change that breaks the
-  resume is seen on the commit that made it.
-
+    Checkpoint format: JSON with base64 arrays and a checksum. Another option considered was NumPy’s .npz (or pickle). .npz is effective for storing arrays, but it cannot preserve generator states, which are Python integers of up to 128 bits. This would require an additional file or another encoding method. On the other hand, pickle can execute code during loading, which makes it unsuitable for files received from unknown sources. JSON is readable, supports an explicit version, and the checksum helps identify whether a file has been damaged.
+* Command line library: argparse. Other options considered were click and typer. Since argparse is part of the standard library, no extra package needs to be installed or pinned. I created small type functions that provide separate messages for range errors and modified its error method to display each problem on a single line.
+* Test tool: pytest. An alternative is unittest. pytest provides parametrize (which allows the same test to be performed with different day splits, invalid arguments and truncation points), as well as tmp_path and monkeypatch, while supporting simple assert statements.
+* Dependency pinning: requirements.txt with == versions. Another possibility is uv with uv.lock. Both approaches are acceptable; the regular requirements file only needs pip, which is included with every Python 3.12 installation. I specified the two package versions used to run my tests.
+* CI: GitHub Actions. The alternative would be to run the tests manually. The workflow installs the pinned requirements on Python 3.12 and executes python -m pytest after every push. This ensures that any change affecting the resume functionality is detected in the commit where the problem was introduced.
 ## 3. Failure behaviour
 
 | Failure | What the program does | Which test covers it |
