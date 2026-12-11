@@ -1,6 +1,6 @@
 # Design notes
 
-## 1. What the program remembers, and what it recomputes
+## 1.     What the program saves and calculates again
 
 | Information | Saved in the checkpoint, or recomputed? | Why |
 |---|---|---|
