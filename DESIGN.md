@@ -1,100 +1,78 @@
-# shoplearn: a shop learner with memory
+# Design notes
 
-tests
+## 1. What the program remembers, and what it recomputes
 
-Lab 08 for the Reinforcement Learning course at Narxoz University. shoplearn is a command-line version of the Q-learning shop learner developed in Lab 07. The program performs training, stores its progress in a checkpoint, and allows training to continue in a future session from the exact point where it ended. This means that training for A days followed by another B days produces exactly the same Q-table, bit by bit, as training for A + B days in a single run. Previously completed days are not repeated.
-
-The shop implementation (lab08_core.py) is provided by the instructor and remains unchanged. All additional code is located in the shoplearn/ package. It contains the three Lab 07 functions, checkpoint management, the training process with resume support, and the command-line interface.
-
-## Installation (Python 3.12)
-
-After cloning the repository, open its root directory and create a virtual environment:
-
-python3.12 -m venv .venv source .venv/bin/activate          # Windows: .venv\Scripts\activate pip install -r requirements.txt
-
-The requirements.txt file specifies numpy==2.5.3 and pytest==9.1.1. No additional tools are required, including a GPU or an API key.
-
-## Running the tests
-
-To execute the test suite, use:
-
-python -m pytest
-
-GitHub Actions automatically executes the same command whenever a new push is made (.github/workflows/tests.yml).
-
-## Usage
-
-Run all commands from the repository's root directory. The discount factor is consistently set to 0.95.
-
-### 1. Start training and create a checkpoint
-
-python -m shoplearn train --fee 200 --days 1000 --seed 1 --out run.ckpt
-
-| argument | description | allowed values |
+| Information | Saved in the checkpoint, or recomputed? | Why |
 |---|---|---|
-| --fee | delivery fee (order_fixed_cost) | integer >= 0 |
-| --days | number of training days in the current run | integer >= 1 |
-| --seed | random seed used for the run | integer >= 0 |
-| --out | destination for the checkpoint file | a path |
-| --resume | checkpoint used to restore previous training | an existing checkpoint |
-| --alpha | initial learning step size (default 0.5) | in (0, 1] |
-| --half-life | number of visits for the step size to reach half its value (default 50) | > 0, inf allowed |
-| --epsilon | exploration probability (default 0.2) | in [0, 1] |
+| Fee, seed, alpha, half-life, epsilon | Saved | They define the run; a resume must use the same ones, so they are checked against the file. |
+| Days trained so far | Saved | `evaluate` reports the total over all sessions. |
+| Table Q (11 x 11, `-inf` for orders that do not fit) | Saved, as raw float64 bytes | It is the result. Text digits could round it and JSON cannot hold `-inf`; bytes keep every bit. |
+| Visit counts of each (state, action) pair | Saved | They set the step size `alpha / (1 + n / half-life)` of the next update; without them a resumed run would use other steps. |
+| Shop state: stock, day of the 100-day episode, demand generator | Saved (`InventoryEnv.get_state`) | The next day's demand and the next episode boundary depend on them. |
+| State of the exploration generator | Saved | The next epsilon-greedy draw depends on it. |
+| Shop parameters (prices, demand distribution, 100-day horizon) | Recomputed from the fee | They are fixed by `lab08_core.py`; only the fee varies. |
+| Legality mask, transition model P and R | Recomputed | Cheap, and fully determined by the fee. |
+| Greedy policy, score, optimum, regret, `q_sha256` | Recomputed by `evaluate` | They follow from Q and the fee; saving them would add numbers that could disagree with Q. |
 
-### 2. Resume training in another session
+The program is deterministic, so I could save only the fee, the seed and the number of days, and replay
+them at the start of every session. I do not, for three reasons. Replaying costs time that grows with
+every session (the days of all earlier sessions are lived again before one new day is trained), which is
+what the assignment calls not remembering. A replay is also only as stable as the code and the library
+that produced it: a change of the learner, of numpy's random stream or of a default would silently turn a
+resumed run into a different run, while the saved state is the state itself. And a stored state is a
+check that can be tested: a test counts the shop's `step` calls on resume and requires zero for loading
+and exactly N for N new days.
 
-python -m shoplearn train --fee 200 --days 2000 --seed 1 --resume run.ckpt --out run.ckpt
+## 2. Tools and storage
 
-The --fee and --seed arguments are required and must have the same values as those stored in the checkpoint. When resuming, --alpha, --half-life and --epsilon can be omitted because their saved values will be restored automatically. If these arguments are provided, they must also match the checkpoint. The --out destination is allowed to be the same file specified by --resume.
+- **Checkpoint format: JSON with base64 arrays and a checksum.** Alternative considered: NumPy's `.npz`
+  (or `pickle`). `.npz` stores arrays well but not the generator states, which are Python integers up
+  to 128 bits, so it would need a second file or a second encoding; `pickle` can run code when loaded,
+  which is wrong for a file a stranger may hand me. JSON is readable, has an explicit version, and the
+  checksum lets me tell a damaged file from a good one.
+- **Command line library: `argparse`.** Alternative: `click` or `typer`. `argparse` is in the standard
+  library, so there is nothing more to pin and install; I wrote small type functions that give each
+  range error its own message, and replaced its `error` method so that a problem is one line.
+- **Test tool: `pytest`.** Alternative: `unittest`. `pytest` has `parametrize` (the same test for many
+  splits of the days, many bad arguments and many truncation points), `tmp_path` and `monkeypatch`,
+  with plain `assert` statements.
+- **Dependency pinning: `requirements.txt` with `==` versions.** Alternative: `uv` with `uv.lock`.
+  Both are allowed; the plain file needs only `pip`, which every Python 3.12 has. I pinned the two
+  versions my tests ran with.
+- **CI: GitHub Actions.** Alternative: running the tests only by hand. The workflow installs the pinned
+  requirements on Python 3.12 and runs `python -m pytest` on every push, so a change that breaks the
+  resume is seen on the commit that made it.
 
-The result of the two training sessions above is identical to running the entire training process at once:
+## 3. Failure behaviour
 
-python -m shoplearn train --fee 200 --days 3000 --seed 1 --out whole.ckpt
+| Failure | What the program does | Which test covers it |
+|---|---|---|
+| Checkpoint missing | One-line message, exit 1, `--out` not written | `test_resume_from_a_missing_file`, `test_evaluate_refuses_a_missing_or_damaged_file` |
+| Checkpoint empty, garbage, a folder | Same | `test_evaluate_refuses_a_missing_or_damaged_file`, `test_empty_and_garbage_files` |
+| Checkpoint truncated or changed | The checksum or the JSON check fails: same message | `test_every_truncation_is_refused`, `test_random_changes_are_refused`, `test_resume_from_a_cut_file_changes_nothing` |
+| Another format version | Refused, the message names the version | `test_a_file_of_another_format_version_is_refused` |
+| Valid checksum but impossible contents (fee -1, alpha 2, wrong table size, shop state outside the shelf) | Refused | `test_wrong_contents_with_a_correct_checksum_are_refused` |
+| Argument missing or outside its range (`--days 0`, `--alpha 1.5`, `--half-life nan`, ...) | One-line message, exit 2, `--out` not written | `test_a_value_outside_the_allowed_range_is_refused`, `test_a_missing_argument_is_refused`, `test_compare_refuses_bad_arguments` |
+| Resume with another fee, seed, alpha, half-life or epsilon | "does not match the checkpoint", exit 2, `--out` not written | `test_a_resume_that_does_not_match_the_checkpoint_is_refused` |
+| Output path that cannot be written | One-line message, exit 1 | `test_an_unwritable_output_path_is_an_error_not_a_traceback` |
+| Write interrupted | The file is written to a temporary name and then renamed, so `--out` is the old file or the whole new one | `test_save_leaves_no_temporary_file_and_replaces_the_old_one` |
 
-### 3. Evaluate the trained model
+**A failure that is not handled:** someone who edits a checkpoint and then recomputes its checksum
+(for example, changes one entry of Q and writes a new SHA-256) produces a file that is valid by every
+check, and the program will resume from the changed table. The checksum finds accidents, not forgery.
+Handling it would take a signature with a secret key that only the program holds, which a program that
+runs on someone else's computer cannot keep. A second case: two processes writing the same `--out` at
+the same moment; the rename is atomic, but one run's result is lost, and handling that would take a lock file.
 
-python -m shoplearn evaluate run.ckpt
+## 4. AI-use declaration
 
-The command returns a single JSON object. For the 3000 training days described above, the output was:
-
-{"days_trained": 3000, "fee": 200, "seed": 1, "score": 5317.837876702041, "optimum": 6065.478214693592, "regret": 747.640337991551, "policy": [3, 4, 0, 0, 0, 0, 1, 0, 0, 0, 0], "q_sha256": "7ba4d3f10e3250808d26b1323c509b17a1c73004ff97d697396378ea142c11fb"}
-
-The output fields have the following meanings:
-
-- score represents the exact discounted return obtained by the greedy policy based on the Q-table. When two orders have the same value, the smaller order is selected.
-- optimum is the score produced by value iteration using my bellman_backup function.
-- regret shows the difference between the optimum score and the greedy policy score.
-- policy[i] indicates which order is selected for a given stock level i.
-- q_sha256 represents the SHA-256 hash of the 11 x 11 Q-table stored as little-endian float64 values (-inf is used for orders that exceed the available stock).
-
-Both run.ckpt and whole.ckpt produce an identical q_sha256, confirming that the resumed training gives the same result as a single continuous run.
-
-### 4. Compare the three Lab 07 approaches
-
-python -m shoplearn compare --fee 200 --days 3000 --n-seeds 3
-
-This command evaluates three approaches: the order-up-to sweep, value iteration and Q-learning. Q-learning runs for the specified number of days (--days) using seeds from 0 to n-seeds-1. The number of seeds must be at least 2 (n-seeds >= 2). The program returns one JSON object containing a separate result for each approach.
-
-### Handling errors
-
-The program handles missing or corrupted checkpoints, including truncated or modified files, checkpoints with an unsupported format version, missing or invalid arguments, and resume attempts with parameters that do not match the saved checkpoint.
-
-In these situations, it prints a single error message to standard error and exits with a non-zero status code. Exit code 1 is used for file-related problems, while exit code 2 indicates invalid arguments. No traceback is displayed, and the --out file is not modified.
-
-Example:
-
-$ python -m shoplearn train --fee 100 --days 5 --seed 1 --out x.ckpt --resume run.ckpt shoplearn: error: --fee 100 does not match the checkpoint (200)
-
-## Checkpoint structure
-
-The checkpoint is stored as a JSON file containing four main fields: format, version, checksum and body.
-
-The body contains the training configuration, the total number of completed training days, the Q-table and visit counts. The arrays are encoded using base64 from raw float64 bytes, which ensures that all bits are preserved.
-
-It also stores the shop state, including the current stock, the day within the episode and the demand generator state, as well as the state of the exploration generator.
-
-The checksum is calculated using SHA-256 based on the body content. Checkpoint files are excluded from version control because *.ckpt is included in .gitignore. More details about these design decisions are available in DESIGN.md.
-
-## Project structure
-
-lab08_core.py             the shop and three approaches (provided, unchanged) shoplearn/learners.py     bellman_backup, epsilon_greedy, q_update shoplearn/checkpoint.py   checkpoint format: saving, loading and validation shoplearn/trainer.py      Q-learning training loop with resume support shoplearn/cli.py          train, evaluate, compare and error handling tests/                    pytest tests (resume, checkpoint integrity, command line) .github/workflows/        CI configuration: tests on every push DESIGN.md                 design explanation and AI-use declaration
+I used Claude (Anthropic's AI assistant) in this lab. It wrote the first version of the code in
+`shoplearn/` (`checkpoint.py`, `trainer.py`, `cli.py`, `__main__.py`), of all the tests in `tests/`, of
+`.github/workflows/tests.yml`, `requirements.txt`, `pytest.ini` and of this `DESIGN.md` and `README.md`.
+The three functions in `shoplearn/learners.py` are the ones from my Lab 07, which I also wrote with
+Claude's help (declared there). The supplied `lab08_core.py` is unchanged. I read the code and the tests,
+and I can explain what each part does: why the checkpoint has to hold the visit counts, the shop state and
+both generators, why a table that is equal after a resume shows that nothing was replayed (the counting
+test), and why `--out` is written by renaming a temporary file. The tests were run by Claude in its
+workspace and are run again by GitHub Actions on every push; the numbers in the README are the ones the
+program printed in that workspace.
