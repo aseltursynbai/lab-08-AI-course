@@ -57,12 +57,7 @@ and exactly N for N new days.
 | Output path that cannot be written | One-line message, exit 1 | `test_an_unwritable_output_path_is_an_error_not_a_traceback` |
 | Write interrupted | The file is written to a temporary name and then renamed, so `--out` is the old file or the whole new one | `test_save_leaves_no_temporary_file_and_replaces_the_old_one` |
 
-**A failure that is not handled:** someone who edits a checkpoint and then recomputes its checksum
-(for example, changes one entry of Q and writes a new SHA-256) produces a file that is valid by every
-check, and the program will resume from the changed table. The checksum finds accidents, not forgery.
-Handling it would take a signature with a secret key that only the program holds, which a program that
-runs on someone else's computer cannot keep. A second case: two processes writing the same `--out` at
-the same moment; the rename is atomic, but one run's result is lost, and handling that would take a lock file.
+**An unhandled failure: if someone modifies a checkpoint and recalculates its checksum (for instance, changes one value in Q and generates a new SHA-256), the resulting file will pass all validation checks, and the program will continue training using the modified table. The checksum detects accidental changes, but it cannot protect against intentional tampering. Preventing this would require a digital signature with a secret key available only to the program. However, a program running on another person's computer cannot securely store such a key. Another possible situation is when two processes attempt to write to the same --out file simultaneously. Although the rename operation is atomic, the result of one process may be overwritten. Avoiding this would require implementing a lock file.
 
 ## 4. AI-use declaration
 
