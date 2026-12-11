@@ -2,15 +2,9 @@
 
 [![tests](https://github.com/aseltursynbai/lab-08-AI-course/actions/workflows/tests.yml/badge.svg)](https://github.com/aseltursynbai/lab-08-AI-course/actions/workflows/tests.yml)
 
-Lab 08 of the Reinforcement Learning course (Narxoz University). `shoplearn` is my Lab 07 Q-learning
-shop learner turned into a command line program. It trains, saves a checkpoint, and in a later session
-continues **exactly** where it stopped: training A days and then B more days gives the same table, bit
-for bit, as training A + B days in one go, and the earlier days are never replayed.
+Lab 08 for the Reinforcement Learning course at Narxoz University. `shoplearn` converts my Lab 07 Q-learning store agent into a standalone CLI application. It executes training, stores a checkpoint, and resumes in a subsequent run from the **exact** point where it paused: running for A days followed by B additional days yields a bit-identical table to a single continuous run of A + B days, without re-simulating prior days.
 
-The shop (`lab08_core.py`) is supplied by the instructor and is not changed. My own code is the package
-`shoplearn/`: the three functions of Lab 07, the checkpoint file, the resumable training loop and the
-command line.
-
+The store environment (`lab08_core.py`) is provided by the instructor and kept unmodified. My implementation resides in the `shoplearn/` package, encompassing the three core functions from Lab 07, checkpoint persistence, the resumable training loop, and the CLI interface.
 ## Install (Python 3.12)
 
 From a fresh clone, in the repository root:
