@@ -57,17 +57,8 @@ and exactly N for N new days.
 | Output path that cannot be written | One-line message, exit 1 | `test_an_unwritable_output_path_is_an_error_not_a_traceback` |
 | Write interrupted | The file is written to a temporary name and then renamed, so `--out` is the old file or the whole new one | `test_save_leaves_no_temporary_file_and_replaces_the_old_one` |
 
-**An unhandled failure: if someone modifies a checkpoint and recalculates its checksum (for instance, changes one value in Q and generates a new SHA-256), the resulting file will pass all validation checks, and the program will continue training using the modified table. The checksum detects accidental changes, but it cannot protect against intentional tampering. Preventing this would require a digital signature with a secret key available only to the program. However, a program running on another person's computer cannot securely store such a key. Another possible situation is when two processes attempt to write to the same --out file simultaneously. Although the rename operation is atomic, the result of one process may be overwritten. Avoiding this would require implementing a lock file.
+## An unhandled failure: if someone modifies a checkpoint and recalculates its checksum (for instance, changes one value in Q and generates a new SHA-256), the resulting file will pass all validation checks, and the program will continue training using the modified table. The checksum detects accidental changes, but it cannot protect against intentional tampering. Preventing this would require a digital signature with a secret key available only to the program. However, a program running on another person's computer cannot securely store such a key. Another possible situation is when two processes attempt to write to the same --out file simultaneously. Although the rename operation is atomic, the result of one process may be overwritten. Avoiding this would require implementing a lock file.
 
 ## 4. AI-use declaration
 
-I used Claude (Anthropic's AI assistant) in this lab. It wrote the first version of the code in
-`shoplearn/` (`checkpoint.py`, `trainer.py`, `cli.py`, `__main__.py`), of all the tests in `tests/`, of
-`.github/workflows/tests.yml`, `requirements.txt`, `pytest.ini` and of this `DESIGN.md` and `README.md`.
-The three functions in `shoplearn/learners.py` are the ones from my Lab 07, which I also wrote with
-Claude's help (declared there). The supplied `lab08_core.py` is unchanged. I read the code and the tests,
-and I can explain what each part does: why the checkpoint has to hold the visit counts, the shop state and
-both generators, why a table that is equal after a resume shows that nothing was replayed (the counting
-test), and why `--out` is written by renaming a temporary file. The tests were run by Claude in its
-workspace and are run again by GitHub Actions on every push; the numbers in the README are the ones the
-program printed in that workspace.
+I used Claude (Anthropic's AI assistant) while completing this lab. It generated the initial version of the code in shoplearn/ (checkpoint.py, trainer.py, cli.py, __main__.py), all the tests in tests/, as well as .github/workflows/tests.yml, requirements.txt, pytest.ini, and the first versions of DESIGN.md and README.md. The three functions in shoplearn/learners.py are taken from my Lab 07, which I also completed with Claude's assistance (declared there). The provided lab08_core.py remains unchanged. I reviewed the code and tests and understand the purpose of each component: why the checkpoint must store the visit counts, the shop state and both generators; why an identical table after resuming confirms that no previous training was repeated (the counting test); and why --out is updated by renaming a temporary file. Claude executed the tests in its workspace, and GitHub Actions runs them again after every push. The results included in the README are the values printed by the program in that workspace.
